@@ -1,0 +1,8 @@
+{
+  "name": "pm2-log-demo",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "pino": "^9.0.0"
+  }
+}

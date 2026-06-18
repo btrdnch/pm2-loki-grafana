@@ -1,0 +1,33 @@
+networks:
+  app-net:
+    internal: true
+  loki-ingress:
+    external: true
+    name: pm2-loki-ingress
+
+volumes:
+  pm2-logs:
+  alloy-data:
+
+services:
+  pm2:
+    build: ./app
+    volumes:
+      - pm2-logs:/pm2-logs
+    networks:
+      - app-net
+    restart: unless-stopped
+
+  alloy:
+    image: grafana/alloy:latest
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - pm2-logs:/pm2-logs:ro
+      - alloy-data:/var/lib/alloy
+    networks:
+      - app-net
+      - loki-ingress
+    command: run --storage.path=/var/lib/alloy /etc/alloy/config.alloy
+    depends_on:
+      - pm2
+    restart: unless-stopped

@@ -1,0 +1,73 @@
+// Discover PM2 log files from the shared volume.
+// PM2 appends its app ID to configured log paths:
+// api-gateway-out.log → api-gateway-out-0.log
+local.file_match "pm2_logs" {
+  path_targets = [
+    { __path__ = "/pm2-logs/*-out-*.log" },
+    { __path__ = "/pm2-logs/*-error-*.log" },
+  ]
+  sync_period = "5s"
+}
+
+// Tail discovered files
+loki.source.file "pm2_tail" {
+  targets    = local.file_match.pm2_logs.targets
+  forward_to = [loki.process.parse_pino.receiver]
+}
+
+// Parse pino JSON, extract labels, map numeric level to string
+loki.process "parse_pino" {
+  forward_to = [loki.write.loki_remote.receiver]
+
+  stage.static_labels {
+    values = {
+      job = "pm2",
+    }
+  }
+
+  // Extract process name and stream from path like:
+  // /pm2-logs/api-gateway-out-0.log → process=api-gateway, stream=out
+  stage.regex {
+    source     = "filename"
+    expression = "/pm2-logs/(?P<process>[^/]+)-(?P<stream>out|error)-[0-9]+\\.log$"
+  }
+  stage.labels {
+    values = {
+      process = "",
+      stream  = "",
+    }
+  }
+
+  // Parse pino NDJSON body
+  stage.json {
+    expressions = {
+      pino_level = "level",
+      ts         = "time",
+    }
+  }
+
+  // Map pino numeric level → human-readable string
+  // 10=trace 20=debug 30=info 40=warn 50=error 60=fatal
+  stage.template {
+    source   = "level"
+    template = "{{ if eq .pino_level \"10\" }}trace{{ else if eq .pino_level \"20\" }}debug{{ else if eq .pino_level \"30\" }}info{{ else if eq .pino_level \"40\" }}warn{{ else if eq .pino_level \"50\" }}error{{ else if eq .pino_level \"60\" }}fatal{{ else }}unknown{{ end }}"
+  }
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+
+  // Use pino's millisecond epoch timestamp instead of ingest time
+  stage.timestamp {
+    source = "ts"
+    format = "UnixMs"
+  }
+}
+
+// Push to Loki on the shared loki-ingress network
+loki.write "loki_remote" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
